@@ -1,0 +1,177 @@
+VERSION = 1,
+
+option CJSWanderingHorde.Enabled
+{
+    type = boolean,
+    default = true,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_Enabled,
+}
+
+option CJSWanderingHorde.SpawnChance
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 65,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_SpawnChance,
+}
+
+option CJSWanderingHorde.MinSpawnHours
+{
+    type = integer,
+    min = 1,
+    max = 168,
+    default = 8,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_MinSpawnHours,
+}
+
+option CJSWanderingHorde.MaxSpawnHours
+{
+    type = integer,
+    min = 1,
+    max = 168,
+    default = 18,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_MaxSpawnHours,
+}
+
+option CJSWanderingHorde.MinSpawnDistance
+{
+    type = integer,
+    min = 30,
+    max = 200,
+    default = 75,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_MinSpawnDistance,
+}
+
+option CJSWanderingHorde.MaxSpawnDistance
+{
+    type = integer,
+    min = 30,
+    max = 250,
+    default = 100,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_MaxSpawnDistance,
+}
+
+option CJSWanderingHorde.DestinationDistance
+{
+    type = integer,
+    min = 40,
+    max = 300,
+    default = 95,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_DestinationDistance,
+}
+
+option CJSWanderingHorde.CleanupDistance
+{
+    type = integer,
+    min = 20,
+    max = 200,
+    default = 80,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_CleanupDistance,
+}
+
+option CJSWanderingHorde.ArrivalRadius
+{
+    type = integer,
+    min = 4,
+    max = 80,
+    default = 18,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_ArrivalRadius,
+}
+
+option CJSWanderingHorde.MaxActiveHordes
+{
+    type = integer,
+    min = 1,
+    max = 5,
+    default = 1,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_MaxActiveHordes,
+}
+
+option CJSWanderingHorde.BaseHordeSize
+{
+    type = integer,
+    min = 1,
+    max = 200,
+    default = 10,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_BaseHordeSize,
+}
+
+option CJSWanderingHorde.HoursPerExtraZombie
+{
+    type = integer,
+    min = 1,
+    max = 720,
+    default = 24,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_HoursPerExtraZombie,
+}
+
+option CJSWanderingHorde.SizeVariance
+{
+    type = integer,
+    min = 0,
+    max = 100,
+    default = 5,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_SizeVariance,
+}
+
+option CJSWanderingHorde.MaxHordeSize
+{
+    type = integer,
+    min = 1,
+    max = 300,
+    default = 45,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_MaxHordeSize,
+}
+
+option CJSWanderingHorde.FormationRadius
+{
+    type = integer,
+    min = 1,
+    max = 30,
+    default = 8,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_FormationRadius,
+}
+
+option CJSWanderingHorde.RepathMinutes
+{
+    type = integer,
+    min = 1,
+    max = 60,
+    default = 4,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_RepathMinutes,
+}
+
+option CJSWanderingHorde.MaxHordeHours
+{
+    type = integer,
+    min = 1,
+    max = 48,
+    default = 10,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_MaxHordeHours,
+}
+
+option CJSWanderingHorde.Debug
+{
+    type = boolean,
+    default = false,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_Debug,
+}
