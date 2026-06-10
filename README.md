@@ -2,6 +2,8 @@
 
 Project Zomboid B42 mod that periodically spawns a horde outside the player's view, paths it across the player's current position, and removes it after it reaches the far side if players are far enough away.
 
+The root `mod.info` exists for Project Zomboid's mod discovery. The playable B42 package is mirrored under both `42/` and `42.0/` because this local mod folder contains both conventions.
+
 ## Behavior
 
 - A spawn roll happens after a randomized in-game delay.

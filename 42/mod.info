@@ -3,3 +3,5 @@ id=cjsWanderingHorde
 description=Spawns timed wandering hordes that cross the player's current position and vanish after leaving the area.
 poster=poster.png
 author=CJ Storrs
+modversion=0.1.0
+versionMin=42.0.0
