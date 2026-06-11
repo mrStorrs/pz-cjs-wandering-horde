@@ -13,6 +13,15 @@ Sandbox_EN = {
     Sandbox_CJSWanderingHorde_MaxSpawnHours = "Maximum Spawn Delay",
     Sandbox_CJSWanderingHorde_MaxSpawnHours_tooltip = "Maximum in-game hours before the next spawn roll.",
 
+    Sandbox_CJSWanderingHorde_DaylightOnly = "Daylight Only",
+    Sandbox_CJSWanderingHorde_DaylightOnly_tooltip = "When enabled, successful night rolls are banked and spawned during the next daylight window.",
+
+    Sandbox_CJSWanderingHorde_DaylightStartHour = "Daylight Start Hour",
+    Sandbox_CJSWanderingHorde_DaylightStartHour_tooltip = "Hour when daylight horde spawning starts, using 24-hour time.",
+
+    Sandbox_CJSWanderingHorde_DaylightEndHour = "Daylight End Hour",
+    Sandbox_CJSWanderingHorde_DaylightEndHour_tooltip = "Hour when daylight horde spawning ends, using 24-hour time. The end hour is exclusive.",
+
     Sandbox_CJSWanderingHorde_MinSpawnDistance = "Minimum Spawn Distance",
     Sandbox_CJSWanderingHorde_MinSpawnDistance_tooltip = "Closest distance from the player where a horde spawn point can be selected.",
 

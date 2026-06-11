@@ -7,6 +7,7 @@ The playable package lives under `42/`, matching the local `cjsAdjustableSafehou
 ## Behavior
 
 - A spawn roll happens after a randomized in-game delay.
+- With `Daylight Only` enabled, successful rolls outside the daylight window are banked and spawned during the next daylight window.
 - The spawn point is selected outside, off-screen, and outside the configured minimum distance.
 - The destination is chosen on the opposite side of the player, so the route crosses where the player was standing when the horde spawned.
 - Horde size scales with the player's survived hours, plus random variance, up to the configured cap.
@@ -20,6 +21,7 @@ Sandbox options are under `CJS Wandering Horde`.
 The most useful defaults to tune are:
 
 - `Minimum Spawn Delay` / `Maximum Spawn Delay`
+- `Daylight Only` / `Daylight Start Hour` / `Daylight End Hour`
 - `Minimum Spawn Distance` / `Maximum Spawn Distance`
 - `Base Horde Size`
 - `Hours Per Extra Zombie`

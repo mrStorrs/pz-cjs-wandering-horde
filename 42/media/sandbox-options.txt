@@ -38,6 +38,34 @@ option CJSWanderingHorde.MaxSpawnHours
     translation = CJSWanderingHorde_MaxSpawnHours,
 }
 
+option CJSWanderingHorde.DaylightOnly
+{
+    type = boolean,
+    default = true,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_DaylightOnly,
+}
+
+option CJSWanderingHorde.DaylightStartHour
+{
+    type = integer,
+    min = 0,
+    max = 23,
+    default = 6,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_DaylightStartHour,
+}
+
+option CJSWanderingHorde.DaylightEndHour
+{
+    type = integer,
+    min = 1,
+    max = 24,
+    default = 20,
+    page = CJSWanderingHorde,
+    translation = CJSWanderingHorde_DaylightEndHour,
+}
+
 option CJSWanderingHorde.MinSpawnDistance
 {
     type = integer,

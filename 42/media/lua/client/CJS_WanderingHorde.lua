@@ -9,6 +9,9 @@ local defaults = {
     SpawnChance = 65,
     MinSpawnHours = 8,
     MaxSpawnHours = 18,
+    DaylightOnly = true,
+    DaylightStartHour = 6,
+    DaylightEndHour = 20,
     MinSpawnDistance = 75,
     MaxSpawnDistance = 100,
     DestinationDistance = 95,
@@ -27,6 +30,8 @@ local defaults = {
 
 local hordes = {}
 local nextSpawnHour
+local pendingGuaranteedSpawnHour
+local pendingGuaranteedSpawnTimeOfDay
 local nextHordeId = 1
 local startupLogged = false
 
@@ -49,6 +54,20 @@ local function fmtDistance(value)
     return string.format("%.1f", tonumber(value) or 0)
 end
 
+local function fmtTimeOfDay(value)
+    value = tonumber(value) or 0
+    local hour = math.floor(value)
+    local minute = math.floor((value - hour) * 60 + 0.5)
+
+    if minute >= 60 then
+        hour = hour + 1
+        minute = 0
+    end
+
+    hour = hour % 24
+    return string.format("%02d:%02d", hour, minute)
+end
+
 local function fmtPoint(point)
     if not point then return "nil" end
     return string.format(
@@ -65,6 +84,9 @@ local function optionSummary()
         "SpawnChance",
         "MinSpawnHours",
         "MaxSpawnHours",
+        "DaylightOnly",
+        "DaylightStartHour",
+        "DaylightEndHour",
         "MinSpawnDistance",
         "MaxSpawnDistance",
         "DestinationDistance",
@@ -126,6 +148,93 @@ end
 local function randFloat(minValue, maxValue)
     if ZombRandFloat then return ZombRandFloat(minValue, maxValue) end
     return minValue + (ZombRand(10000) / 10000) * (maxValue - minValue)
+end
+
+local function timeOfDay(now)
+    local ok, result = pcall(function()
+        return getGameTime():getTimeOfDay()
+    end)
+
+    if ok and result ~= nil then return result % 24 end
+
+    local hours = now or worldHours()
+    return hours - math.floor(hours / 24) * 24
+end
+
+local function daylightWindow()
+    local startHour = clamp(math.floor(option("DaylightStartHour")), 0, 23)
+    local endHour = clamp(math.floor(option("DaylightEndHour")), startHour + 1, 24)
+    return startHour, endHour
+end
+
+local function isWithinDaylightWindow(now)
+    if not option("DaylightOnly") then return true end
+
+    local currentTime = timeOfDay(now)
+    local startHour, endHour = daylightWindow()
+    return currentTime >= startHour and currentTime < endHour
+end
+
+local function randomDaylightSpawnHour(now)
+    local startHour, endHour = daylightWindow()
+    local currentTime = timeOfDay(now)
+    local dayStart = now - currentTime
+    local startMinute = startHour * 60
+    local endMinute = endHour * 60 - 1
+    local selectedMinute = randInt(startMinute, endMinute)
+    local selectedTimeOfDay = selectedMinute / 60
+    local scheduledHour = dayStart + selectedTimeOfDay
+
+    if currentTime >= startHour then scheduledHour = scheduledHour + 24 end
+    if scheduledHour <= now then scheduledHour = scheduledHour + 24 end
+
+    return scheduledHour, selectedTimeOfDay
+end
+
+local function setPendingGuaranteedSpawn(hour, selectedTimeOfDay, reason)
+    pendingGuaranteedSpawnHour = hour
+    pendingGuaranteedSpawnTimeOfDay = selectedTimeOfDay
+    debugLog(
+        "pending daylight spawn scheduled: reason="
+            .. tostring(reason)
+            .. ", due="
+            .. fmtHour(pendingGuaranteedSpawnHour)
+            .. " ("
+            .. fmtTimeOfDay(pendingGuaranteedSpawnTimeOfDay)
+            .. ")"
+    )
+end
+
+local function queuePendingGuaranteedSpawn(now, reason)
+    if pendingGuaranteedSpawnHour ~= nil then
+        debugLog(
+            "pending daylight spawn already scheduled: reason="
+                .. tostring(reason)
+                .. ", existingDue="
+                .. fmtHour(pendingGuaranteedSpawnHour)
+                .. " ("
+                .. fmtTimeOfDay(pendingGuaranteedSpawnTimeOfDay)
+                .. ")"
+        )
+        return
+    end
+
+    local scheduledHour, selectedTimeOfDay = randomDaylightSpawnHour(now)
+    setPendingGuaranteedSpawn(scheduledHour, selectedTimeOfDay, reason)
+end
+
+local function reschedulePendingGuaranteedSpawn(now, reason)
+    local currentTime = timeOfDay(now)
+    local _, endHour = daylightWindow()
+    local retryTimeOfDay = currentTime + (1 / 60)
+
+    if isWithinDaylightWindow(now) and retryTimeOfDay < endHour then
+        setPendingGuaranteedSpawn(now + (1 / 60), retryTimeOfDay, reason)
+        return
+    end
+
+    local scheduledHour, selectedTimeOfDay = randomDaylightSpawnHour(now)
+    setPendingGuaranteedSpawn(scheduledHour, selectedTimeOfDay, reason)
 end
 
 local function distance2d(ax, ay, bx, by)
@@ -436,6 +545,55 @@ local function spawnHorde(player)
     return true
 end
 
+local function tryPendingGuaranteedSpawn(player, now)
+    if pendingGuaranteedSpawnHour == nil or now < pendingGuaranteedSpawnHour then return end
+
+    if not option("DaylightOnly") then
+        debugLog("pending daylight spawn cleared because Daylight Only is disabled")
+        pendingGuaranteedSpawnHour = nil
+        pendingGuaranteedSpawnTimeOfDay = nil
+        return
+    end
+
+    if not isWithinDaylightWindow(now) then
+        reschedulePendingGuaranteedSpawn(now, "outside daylight window")
+        return
+    end
+
+    if activeHordeCount() >= option("MaxActiveHordes") then
+        debugLog(
+            "pending daylight spawn blocked: active horde cap "
+                .. tostring(activeHordeCount())
+                .. "/"
+                .. tostring(option("MaxActiveHordes"))
+        )
+        reschedulePendingGuaranteedSpawn(now, "active horde cap")
+        return
+    end
+
+    debugLog(
+        "pending daylight spawn due: now="
+            .. fmtHour(now)
+            .. " ("
+            .. fmtTimeOfDay(timeOfDay(now))
+            .. "), scheduled="
+            .. fmtHour(pendingGuaranteedSpawnHour)
+            .. " ("
+            .. fmtTimeOfDay(pendingGuaranteedSpawnTimeOfDay)
+            .. ")"
+    )
+
+    if spawnHorde(player) then
+        debugLog("pending daylight spawn completed")
+        pendingGuaranteedSpawnHour = nil
+        pendingGuaranteedSpawnTimeOfDay = nil
+        return
+    end
+
+    debugLog("pending daylight spawn attempt failed; retrying during daylight")
+    reschedulePendingGuaranteedSpawn(now, "spawn attempt failed")
+end
+
 local function removeZombie(zombie)
     if not zombie then return end
     pcall(function()
@@ -622,11 +780,15 @@ local function onMinute()
     if nextSpawnHour == nil then scheduleNextSpawn(now) end
 
     updateHordes(now)
+    tryPendingGuaranteedSpawn(player, now)
 
     if now < nextSpawnHour then return end
     debugLog(
         "spawn timer due: now="
             .. fmtHour(now)
+            .. " ("
+            .. fmtTimeOfDay(timeOfDay(now))
+            .. ")"
             .. ", due="
             .. fmtHour(nextSpawnHour)
             .. ", activeHordes="
@@ -650,6 +812,11 @@ local function onMinute()
     debugLog("spawn chance roll: roll=" .. tostring(roll) .. ", chance=" .. tostring(option("SpawnChance")))
     if roll >= option("SpawnChance") then
         debugLog("spawn skipped: chance roll missed")
+        return
+    end
+
+    if option("DaylightOnly") and not isWithinDaylightWindow(now) then
+        queuePendingGuaranteedSpawn(now, "successful roll outside daylight window")
         return
     end
 
