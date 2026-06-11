@@ -28,6 +28,7 @@ local defaults = {
 local hordes = {}
 local nextSpawnHour
 local nextHordeId = 1
+local startupLogged = false
 
 local function option(key)
     local vars = SandboxVars and SandboxVars.CJSWanderingHorde
@@ -37,6 +38,72 @@ end
 
 local function debugLog(message)
     if option("Debug") then print("[CJS Wandering Horde] " .. tostring(message)) end
+end
+
+local function fmtHour(value)
+    return string.format("%.2f", tonumber(value) or 0)
+end
+
+local function fmtDistance(value)
+    if value == nil then return "nil" end
+    return string.format("%.1f", tonumber(value) or 0)
+end
+
+local function fmtPoint(point)
+    if not point then return "nil" end
+    return string.format(
+        "%d,%d,%d",
+        math.floor(point.x or 0),
+        math.floor(point.y or 0),
+        math.floor(point.z or 0)
+    )
+end
+
+local function optionSummary()
+    local keys = {
+        "Enabled",
+        "SpawnChance",
+        "MinSpawnHours",
+        "MaxSpawnHours",
+        "MinSpawnDistance",
+        "MaxSpawnDistance",
+        "DestinationDistance",
+        "CleanupDistance",
+        "ArrivalRadius",
+        "MaxActiveHordes",
+        "BaseHordeSize",
+        "HoursPerExtraZombie",
+        "SizeVariance",
+        "MaxHordeSize",
+        "FormationRadius",
+        "RepathMinutes",
+        "MaxHordeHours",
+        "Debug",
+    }
+    local parts = {}
+
+    for _, key in ipairs(keys) do
+        table.insert(parts, key .. "=" .. tostring(option(key)))
+    end
+
+    return table.concat(parts, ", ")
+end
+
+local function countReason(counts, reason)
+    reason = tostring(reason or "unknown")
+    counts[reason] = (counts[reason] or 0) + 1
+end
+
+local function formatReasonCounts(counts)
+    local parts = {}
+
+    for reason, count in pairs(counts) do
+        table.insert(parts, reason .. "=" .. tostring(count))
+    end
+
+    table.sort(parts)
+    if #parts == 0 then return "none" end
+    return table.concat(parts, ", ")
 end
 
 local function worldHours()
@@ -146,8 +213,16 @@ end
 local function scheduleNextSpawn(now)
     local minHours = option("MinSpawnHours")
     local maxHours = math.max(minHours, option("MaxSpawnHours"))
-    nextSpawnHour = now + randInt(minHours, maxHours)
-    debugLog("next spawn roll at world hour " .. tostring(nextSpawnHour))
+    local delay = randInt(minHours, maxHours)
+    nextSpawnHour = now + delay
+    debugLog(
+        "next spawn roll scheduled: now="
+            .. fmtHour(now)
+            .. ", delayHours="
+            .. tostring(delay)
+            .. ", due="
+            .. fmtHour(nextSpawnHour)
+    )
 end
 
 local function activeHordeCount()
@@ -165,14 +240,37 @@ local function hordeSizeForPlayer(player)
     return clamp(scaled, 1, option("MaxHordeSize"))
 end
 
+local function newRouteStats()
+    return {
+        attempts = 0,
+        noSpawnSquare = 0,
+        tooClose = 0,
+        noTargetSquare = 0,
+    }
+end
+
+local function formatRouteStats(stats)
+    if not stats then return "none" end
+    return "attempts="
+        .. tostring(stats.attempts or 0)
+        .. ", noSpawnSquare="
+        .. tostring(stats.noSpawnSquare or 0)
+        .. ", tooClose="
+        .. tostring(stats.tooClose or 0)
+        .. ", noTargetSquare="
+        .. tostring(stats.noTargetSquare or 0)
+end
+
 local function chooseRoute(player)
     local px = player:getX()
     local py = player:getY()
     local pz = math.floor(player:getZ())
     local minSpawnDistance = option("MinSpawnDistance")
     local maxSpawnDistance = math.max(minSpawnDistance, option("MaxSpawnDistance"))
+    local stats = newRouteStats()
 
     for _ = 1, 32 do
+        stats.attempts = stats.attempts + 1
         local angle = randFloat(0, TWO_PI)
         local dirX = math.cos(angle)
         local dirY = math.sin(angle)
@@ -182,9 +280,13 @@ local function chooseRoute(player)
         local spawnY = py + dirY * spawnDistance
         local spawnSquare = findSquareNear(spawnX, spawnY, pz, 10, true)
 
-        if spawnSquare then
+        if not spawnSquare then
+            stats.noSpawnSquare = stats.noSpawnSquare + 1
+        else
             local actualDistance = distance2d(spawnSquare:getX(), spawnSquare:getY(), px, py)
-            if actualDistance >= minSpawnDistance then
+            if actualDistance < minSpawnDistance then
+                stats.tooClose = stats.tooClose + 1
+            else
                 local targetSquare = findSquareNear(
                     px - dirX * destinationDistance,
                     py - dirY * destinationDistance,
@@ -202,46 +304,64 @@ local function chooseRoute(player)
                             y = targetSquare:getY(),
                             z = targetSquare:getZ(),
                         },
-                    }
+                        spawnDistance = actualDistance,
+                        targetDistance = distance2d(targetSquare:getX(), targetSquare:getY(), px, py),
+                        attempts = stats.attempts,
+                        stats = stats,
+                    }, stats
                 end
+
+                stats.noTargetSquare = stats.noTargetSquare + 1
             end
         end
     end
 
-    return nil
+    return nil, stats
 end
 
 local function issuePath(zombie, target)
-    if not isValidZombie(zombie) then return false end
-    if zombie:getTarget() or zombie:getThumpTarget() or zombie:getEatBodyTarget() then return false end
+    if not isValidZombie(zombie) then return false, "invalid zombie" end
+    if zombie:getTarget() then return false, "has target" end
+    if zombie:getThumpTarget() then return false, "has thump target" end
+    if zombie:getEatBodyTarget() then return false, "has eat-body target" end
 
-    zombie:pathToLocation(math.floor(target.x), math.floor(target.y), math.floor(target.z))
-    zombie:getModData().cjsWanderingHordeTargetX = target.x
-    zombie:getModData().cjsWanderingHordeTargetY = target.y
-    return true
+    local ok, err = pcall(function()
+        zombie:pathToLocation(math.floor(target.x), math.floor(target.y), math.floor(target.z))
+        zombie:getModData().cjsWanderingHordeTargetX = target.x
+        zombie:getModData().cjsWanderingHordeTargetY = target.y
+    end)
+
+    if not ok then return false, "path error: " .. tostring(err) end
+    return true, "issued"
 end
 
 local function spawnZombieForHorde(horde, route, index)
     local radius = option("FormationRadius")
     local spawnSquare = findSquareNear(route.spawn.x, route.spawn.y, route.spawn.z, radius, true)
-    if not spawnSquare then return nil end
+    if not spawnSquare then return nil, "no formation square", false end
 
     local x = spawnSquare:getX() + randFloat(0.1, 0.9)
     local y = spawnSquare:getY() + randFloat(0.1, 0.9)
     local zombie = createZombie(x, y, spawnSquare:getZ(), nil, 0, IsoDirections.S)
-    if not zombie then return nil end
+    if not zombie then return nil, "createZombie returned nil", false end
 
     zombie:getModData().cjsWanderingHordeId = horde.id
     zombie:getModData().cjsWanderingHordeIndex = index
     zombie:setTarget(nil)
-    issuePath(zombie, route.target)
-    return zombie
+    local pathIssued, pathReason = issuePath(zombie, route.target)
+    return zombie, pathReason, pathIssued
 end
 
 local function spawnHorde(player)
-    local route = chooseRoute(player)
+    local route, routeStats = chooseRoute(player)
     if not route then
-        debugLog("no valid hidden outside spawn square found")
+        debugLog(
+            "spawn failed: no valid route from player="
+                .. fmtPoint({ x = player:getX(), y = player:getY(), z = player:getZ() })
+                .. " ("
+                .. formatRouteStats(routeStats)
+                .. ")"
+        )
         return false
     end
 
@@ -256,18 +376,63 @@ local function spawnHorde(player)
     nextHordeId = nextHordeId + 1
 
     local desiredSize = hordeSizeForPlayer(player)
+    local spawnFailures = {}
+    local pathFailures = {}
+    local initialPathIssued = 0
+    debugLog(
+        "horde "
+            .. tostring(horde.id)
+            .. " route chosen: player="
+            .. fmtPoint(route.origin)
+            .. ", spawn="
+            .. fmtPoint(route.spawn)
+            .. " (dist="
+            .. fmtDistance(route.spawnDistance)
+            .. "), target="
+            .. fmtPoint(route.target)
+            .. " (dist="
+            .. fmtDistance(route.targetDistance)
+            .. "), "
+            .. formatRouteStats(routeStats)
+    )
+
     for i = 1, desiredSize do
-        local zombie = spawnZombieForHorde(horde, route, i)
-        if zombie then table.insert(horde.zombies, zombie) end
+        local zombie, reason, pathIssued = spawnZombieForHorde(horde, route, i)
+        if zombie then
+            table.insert(horde.zombies, zombie)
+            if pathIssued then
+                initialPathIssued = initialPathIssued + 1
+            else
+                countReason(pathFailures, reason)
+            end
+        else
+            countReason(spawnFailures, reason)
+        end
     end
 
+    debugLog(
+        "horde "
+            .. tostring(horde.id)
+            .. " spawn result: desired="
+            .. tostring(desiredSize)
+            .. ", created="
+            .. tostring(#horde.zombies)
+            .. ", initialPathIssued="
+            .. tostring(initialPathIssued)
+            .. ", spawnFailures={"
+            .. formatReasonCounts(spawnFailures)
+            .. "}, pathFailures={"
+            .. formatReasonCounts(pathFailures)
+            .. "}"
+    )
+
     if #horde.zombies == 0 then
-        debugLog("horde spawn failed after finding route")
+        debugLog("horde " .. tostring(horde.id) .. " discarded: no zombies were created")
         return false
     end
 
     hordes[horde.id] = horde
-    debugLog("spawned horde " .. horde.id .. " with " .. #horde.zombies .. " zombies")
+    debugLog("horde " .. tostring(horde.id) .. " activated with " .. tostring(#horde.zombies) .. " zombies")
     return true
 end
 
@@ -283,6 +448,16 @@ local function compactHordeZombies(horde)
     local kept = {}
     for _, zombie in ipairs(horde.zombies) do
         if isValidZombie(zombie) then table.insert(kept, zombie) end
+    end
+    if #kept ~= #horde.zombies then
+        debugLog(
+            "horde "
+                .. tostring(horde.id)
+                .. " compacted: removed="
+                .. tostring(#horde.zombies - #kept)
+                .. ", remaining="
+                .. tostring(#kept)
+        )
     end
     horde.zombies = kept
 end
@@ -304,40 +479,127 @@ local function hordeCenter(horde)
     return { x = x / count, y = y / count }
 end
 
+local function logCleanupHold(horde, reason, detail)
+    if horde.lastCleanupHoldReason == reason then return end
+    horde.lastCleanupHoldReason = reason
+    debugLog("cleanup held for horde " .. tostring(horde.id) .. ": " .. detail)
+end
+
 local function shouldCleanupHorde(horde, now)
     local center = hordeCenter(horde)
-    if not center then return true end
+    if not center then return true, "no valid zombies" end
 
     local target = horde.route.target
     local targetDistance = distance2d(center.x, center.y, target.x, target.y)
     local oldEnough = now - horde.createdHour >= option("MaxHordeHours")
 
-    if targetDistance <= option("ArrivalRadius") then horde.arrived = true end
-    if not horde.arrived and not oldEnough then return false end
-
-    local nearest = nearestPlayerDistance(center.x, center.y)
-    if nearest ~= nil and nearest < option("CleanupDistance") then return false end
-
-    for _, zombie in ipairs(horde.zombies) do
-        if isValidZombie(zombie) and isSeenByAnyPlayer(zombie) then return false end
+    if targetDistance <= option("ArrivalRadius") and not horde.arrived then
+        horde.arrived = true
+        debugLog(
+            "horde "
+                .. tostring(horde.id)
+                .. " arrived near target: center="
+                .. fmtPoint({ x = center.x, y = center.y, z = target.z })
+                .. ", target="
+                .. fmtPoint(target)
+                .. ", distance="
+                .. fmtDistance(targetDistance)
+        )
     end
 
-    return true
+    if oldEnough and not horde.maxLifetimeLogged then
+        horde.maxLifetimeLogged = true
+        debugLog(
+            "horde "
+                .. tostring(horde.id)
+                .. " reached max lifetime: ageHours="
+                .. fmtHour(now - horde.createdHour)
+        )
+    end
+
+    if not horde.arrived and not oldEnough then return false, "traveling" end
+
+    local nearest = nearestPlayerDistance(center.x, center.y)
+    if nearest ~= nil and nearest < option("CleanupDistance") then
+        logCleanupHold(
+            horde,
+            "near-player",
+            "nearestPlayerDistance="
+                .. fmtDistance(nearest)
+                .. " below CleanupDistance="
+                .. tostring(option("CleanupDistance"))
+        )
+        return false, "near-player"
+    end
+
+    local visibleCount = 0
+    for _, zombie in ipairs(horde.zombies) do
+        if isValidZombie(zombie) and isSeenByAnyPlayer(zombie) then visibleCount = visibleCount + 1 end
+    end
+
+    if visibleCount > 0 then
+        logCleanupHold(horde, "visible", "visibleZombies=" .. tostring(visibleCount))
+        return false, "visible"
+    end
+
+    return true, horde.arrived and "arrived-and-clear" or "expired-and-clear"
+end
+
+local function pathHordeToTarget(horde, label)
+    local issued = 0
+    local failures = {}
+
+    for _, zombie in ipairs(horde.zombies) do
+        local ok, reason = issuePath(zombie, horde.route.target)
+        if ok then
+            issued = issued + 1
+        else
+            countReason(failures, reason)
+        end
+    end
+
+    debugLog(
+        label
+            .. " horde "
+            .. tostring(horde.id)
+            .. ": issued="
+            .. tostring(issued)
+            .. "/"
+            .. tostring(#horde.zombies)
+            .. ", target="
+            .. fmtPoint(horde.route.target)
+            .. ", failures={"
+            .. formatReasonCounts(failures)
+            .. "}"
+    )
+
+    return issued
 end
 
 local function updateHorde(horde, now)
     compactHordeZombies(horde)
-    if #horde.zombies == 0 then return false end
+    if #horde.zombies == 0 then
+        debugLog("horde " .. tostring(horde.id) .. " removed: no valid zombies remain")
+        return false
+    end
 
-    if shouldCleanupHorde(horde, now) then
+    local cleanup, cleanupReason = shouldCleanupHorde(horde, now)
+    if cleanup then
         for _, zombie in ipairs(horde.zombies) do removeZombie(zombie) end
-        debugLog("cleaned up horde " .. horde.id)
+        debugLog(
+            "cleaned up horde "
+                .. tostring(horde.id)
+                .. ": reason="
+                .. tostring(cleanupReason)
+                .. ", zombiesRemoved="
+                .. tostring(#horde.zombies)
+        )
         return false
     end
 
     local repathHours = option("RepathMinutes") / 60
     if not horde.arrived and now - horde.lastPathHour >= repathHours then
-        for _, zombie in ipairs(horde.zombies) do issuePath(zombie, horde.route.target) end
+        pathHordeToTarget(horde, "repath")
         horde.lastPathHour = now
     end
 
@@ -362,22 +624,43 @@ local function onMinute()
     updateHordes(now)
 
     if now < nextSpawnHour then return end
+    debugLog(
+        "spawn timer due: now="
+            .. fmtHour(now)
+            .. ", due="
+            .. fmtHour(nextSpawnHour)
+            .. ", activeHordes="
+            .. tostring(activeHordeCount())
+            .. "/"
+            .. tostring(option("MaxActiveHordes"))
+    )
     scheduleNextSpawn(now)
 
     if activeHordeCount() >= option("MaxActiveHordes") then
-        debugLog("spawn skipped: active horde cap")
+        debugLog(
+            "spawn skipped: active horde cap "
+                .. tostring(activeHordeCount())
+                .. "/"
+                .. tostring(option("MaxActiveHordes"))
+        )
         return
     end
 
-    if ZombRand(100) >= option("SpawnChance") then
-        debugLog("spawn roll missed")
+    local roll = ZombRand(100)
+    debugLog("spawn chance roll: roll=" .. tostring(roll) .. ", chance=" .. tostring(option("SpawnChance")))
+    if roll >= option("SpawnChance") then
+        debugLog("spawn skipped: chance roll missed")
         return
     end
 
-    spawnHorde(player)
+    if not spawnHorde(player) then debugLog("spawn attempt finished without activating a horde") end
 end
 
 local function onGameStart()
+    if not startupLogged then
+        startupLogged = true
+        debugLog("loaded with options: " .. optionSummary())
+    end
     scheduleNextSpawn(worldHours())
 end
 
