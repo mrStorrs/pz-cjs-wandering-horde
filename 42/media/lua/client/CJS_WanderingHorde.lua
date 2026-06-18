@@ -3,6 +3,7 @@ if isServer() then return end
 CJSWanderingHorde = CJSWanderingHorde or {}
 
 local TWO_PI = math.pi * 2
+local STARTUP_SPAWN_GUARD_HOURS = 0.25
 
 local defaults = {
     Enabled = true,
@@ -34,6 +35,9 @@ local pendingGuaranteedSpawnHour
 local pendingGuaranteedSpawnTimeOfDay
 local nextHordeId = 1
 local startupLogged = false
+local startupSpawnBlockedUntilHour
+local startupCleanupPending = false
+local currentSessionToken
 
 local function option(key)
     local vars = SandboxVars and SandboxVars.CJSWanderingHorde
@@ -288,6 +292,91 @@ local function isValidZombie(zombie)
     return not ok or exists
 end
 
+local function removeZombie(zombie)
+    if not zombie then return end
+    pcall(function()
+        zombie:removeFromWorld()
+        zombie:removeFromSquare()
+    end)
+end
+
+local function playerInsideLegacyRVInterior(player)
+    if not player or not RVInterior or type(RVInterior.playerInsideInterior) ~= "function" then return false end
+
+    local ok, result = pcall(RVInterior.playerInsideInterior, player)
+    return ok and result ~= nil
+end
+
+local function playerInsideProjectRVInterior(player)
+    if not player then return false end
+
+    if type(CheckIfInRV) == "function" then
+        local ok, inside = pcall(CheckIfInRV, player)
+        if ok and inside then return true end
+    end
+
+    local ok, inside = pcall(function()
+        local modData
+        if ModData and type(ModData.getOrCreate) == "function" then
+            modData = ModData.getOrCreate("modPROJECTRVInterior")
+        end
+
+        local pmd = player:getModData()
+        local playerId = pmd and pmd.projectRV_playerId
+        if playerId and modData then
+            local players = modData and modData.Players
+            local playerData = players and players[playerId]
+            if playerData and playerData.ActualRoom then return true end
+        end
+
+        local hasProjectRVData = modData
+            and (modData.Players ~= nil or modData.Vehicles ~= nil or modData.AssignedRooms ~= nil)
+        if hasProjectRVData then return player:getX() > 22500 and player:getY() > 12000 end
+        return false
+    end)
+
+    return ok and inside or false
+end
+
+local function currentSpawnBlockReason(player, now)
+    if not player then return "no player" end
+    if not player:getCurrentSquare() then return "player square unavailable" end
+    if startupCleanupPending then return "startup cleanup pending" end
+    if startupSpawnBlockedUntilHour and now < startupSpawnBlockedUntilHour then return "startup join guard" end
+    if playerInsideLegacyRVInterior(player) then return "inside RV_Interior cell" end
+    if playerInsideProjectRVInterior(player) then return "inside PROJECTRVInterior cell" end
+    return nil
+end
+
+-- Horde zombies persist in saves, but the in-memory horde table does not.
+local function cleanupOrphanedStartupHordeZombies(player)
+    if not currentSessionToken then return false end
+    if not player or not player:getCurrentSquare() then return false end
+
+    local cell = getCell()
+    local zombieList = cell and cell:getZombieList()
+    if not zombieList then return false end
+
+    local removed = 0
+    for i = zombieList:size() - 1, 0, -1 do
+        local zombie = zombieList:get(i)
+        local modData = zombie and zombie:getModData()
+        if modData and modData.cjsWanderingHordeId ~= nil and modData.cjsWanderingHordeSession ~= currentSessionToken then
+            removeZombie(zombie)
+            removed = removed + 1
+        end
+    end
+
+    if startupCleanupPending then
+        startupCleanupPending = false
+        debugLog("startup orphan cleanup completed: removed=" .. tostring(removed))
+    elseif removed > 0 then
+        debugLog("orphan cleanup removed loaded horde zombies: removed=" .. tostring(removed))
+    end
+
+    return true
+end
+
 local function isUsableSquare(square, requireHidden)
     if not square then return false end
     if not square:isOutside() then return false end
@@ -456,12 +545,19 @@ local function spawnZombieForHorde(horde, route, index)
 
     zombie:getModData().cjsWanderingHordeId = horde.id
     zombie:getModData().cjsWanderingHordeIndex = index
+    zombie:getModData().cjsWanderingHordeSession = currentSessionToken
     zombie:setTarget(nil)
     local pathIssued, pathReason = issuePath(zombie, route.target)
     return zombie, pathReason, pathIssued
 end
 
 local function spawnHorde(player)
+    local spawnBlockReason = currentSpawnBlockReason(player, worldHours())
+    if spawnBlockReason then
+        debugLog("spawn blocked: reason=" .. spawnBlockReason)
+        return false
+    end
+
     local route, routeStats = chooseRoute(player)
     if not route then
         debugLog(
@@ -560,6 +656,13 @@ local function tryPendingGuaranteedSpawn(player, now)
         return
     end
 
+    local spawnBlockReason = currentSpawnBlockReason(player, now)
+    if spawnBlockReason then
+        debugLog("pending daylight spawn blocked: " .. spawnBlockReason)
+        reschedulePendingGuaranteedSpawn(now, spawnBlockReason)
+        return
+    end
+
     if activeHordeCount() >= option("MaxActiveHordes") then
         debugLog(
             "pending daylight spawn blocked: active horde cap "
@@ -592,14 +695,6 @@ local function tryPendingGuaranteedSpawn(player, now)
 
     debugLog("pending daylight spawn attempt failed; retrying during daylight")
     reschedulePendingGuaranteedSpawn(now, "spawn attempt failed")
-end
-
-local function removeZombie(zombie)
-    if not zombie then return end
-    pcall(function()
-        zombie:removeFromWorld()
-        zombie:removeFromSquare()
-    end)
 end
 
 local function compactHordeZombies(horde)
@@ -777,12 +872,35 @@ local function onMinute()
     if not player or player:isDead() then return end
 
     local now = worldHours()
-    if nextSpawnHour == nil then scheduleNextSpawn(now) end
+    cleanupOrphanedStartupHordeZombies(player)
+
+    if nextSpawnHour == nil then
+        local scheduleBase = now
+        if startupSpawnBlockedUntilHour and startupSpawnBlockedUntilHour > scheduleBase then
+            scheduleBase = startupSpawnBlockedUntilHour
+        end
+        scheduleNextSpawn(scheduleBase)
+    end
 
     updateHordes(now)
     tryPendingGuaranteedSpawn(player, now)
 
     if now < nextSpawnHour then return end
+    local spawnBlockReason = currentSpawnBlockReason(player, now)
+    if spawnBlockReason then
+        nextSpawnHour = now + (1 / 60)
+        debugLog(
+            "spawn timer blocked: reason="
+                .. spawnBlockReason
+                .. ", retry="
+                .. fmtHour(nextSpawnHour)
+                .. " ("
+                .. fmtTimeOfDay(timeOfDay(nextSpawnHour))
+                .. ")"
+        )
+        return
+    end
+
     debugLog(
         "spawn timer due: now="
             .. fmtHour(now)
@@ -824,11 +942,24 @@ local function onMinute()
 end
 
 local function onGameStart()
+    local now = worldHours()
     if not startupLogged then
         startupLogged = true
         debugLog("loaded with options: " .. optionSummary())
     end
-    scheduleNextSpawn(worldHours())
+
+    currentSessionToken = tostring(math.floor(now * 60)) .. "-" .. tostring(ZombRand(1000000))
+    startupSpawnBlockedUntilHour = now + STARTUP_SPAWN_GUARD_HOURS
+    startupCleanupPending = true
+    cleanupOrphanedStartupHordeZombies(getPlayer())
+    debugLog(
+        "startup spawn guard active until="
+            .. fmtHour(startupSpawnBlockedUntilHour)
+            .. " ("
+            .. fmtTimeOfDay(timeOfDay(startupSpawnBlockedUntilHour))
+            .. ")"
+    )
+    scheduleNextSpawn(startupSpawnBlockedUntilHour)
 end
 
 Events.OnGameStart.Add(onGameStart)
