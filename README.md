@@ -19,11 +19,12 @@ The playable package lives under `42/`, matching the local `cjsAdjustableSafehou
 
 No-spawn zones are rectangular footprints stored separately in each save:
 
-1. Right-click the first inside corner of the protected area.
-2. Choose `Wandering Horde No-Spawn Zones` -> `Start Zone Here`.
-3. Right-click the opposite inside corner and choose `Finish Zone Here`.
+1. Hover over the vanilla `Zones` button on the left sidebar.
+2. Click the skull button for `Wandering Horde No-Spawn Zones`.
+3. Choose `Add Zone`, then click and drag across the protected footprint.
+4. Confirm the highlighted rectangle.
 
-To remove a zone, right-click any square inside it and use its `Remove Zone` entry in the same submenu. Multiple zones and overlapping zones are supported.
+To remove a zone, select it in the same panel and choose `Remove Zone`. The selected footprint is highlighted in the world. Multiple zones and overlapping zones are supported, and no entries are added to the world context menu.
 
 The restriction applies only when this mod chooses the horde's initial square and each zombie's formation square. It does not change destinations or pathing, so horde zombies may still walk through a protected zone. It also does not affect vanilla zombies or zombies created by other mods.
 

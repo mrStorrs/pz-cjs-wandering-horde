@@ -1,0 +1,17 @@
+{
+    "UI_CJSWH_ZonesButtonTooltip": "Wandering Horde No-Spawn Zones",
+    "UI_CJSWH_ZonesTitle": "Wandering Horde No-Spawn Zones",
+    "UI_CJSWH_AddZone": "Add Zone",
+    "UI_CJSWH_RemoveZone": "Remove Zone",
+    "UI_CJSWH_EmptyZones": "No horde no-spawn zones have been created.",
+    "UI_CJSWH_ZoneRow": "Zone #%1 — %2",
+    "UI_CJSWH_InfoSpawn": "These zones block only Wandering Horde zombie creation.",
+    "UI_CJSWH_InfoPathing": "Zombies can still enter and walk through them normally.",
+    "UI_CJSWH_PlacementTitle": "Add Horde No-Spawn Zone",
+    "UI_CJSWH_PlacementHowTo": "Click and drag across the protected footprint.",
+    "UI_CJSWH_CreateConfirm": "Create this Wandering Horde no-spawn zone?",
+    "UI_CJSWH_RemoveConfirm": "Remove Wandering Horde no-spawn zone #%1?",
+    "UI_CJSWH_Width": "Width: %1",
+    "UI_CJSWH_Height": "Height: %1",
+    "UI_CJSWH_Area": "Area: %1 squares"
+}

@@ -1,8 +1,7 @@
 if isServer() then return end
 
-require "ISUI/ISContextMenu"
-require "ISUI/ISWorldObjectContextMenu"
 require "CJS_WanderingHorde_NoSpawnZones"
+require "CJS_WanderingHorde_ZoneUI"
 
 CJSWanderingHorde = CJSWanderingHorde or {}
 
@@ -43,7 +42,6 @@ local startupLogged = false
 local startupSpawnBlockedUntilHour
 local startupCleanupPending = false
 local currentSessionToken
-local pendingZoneCorners = {}
 
 local function option(key)
     local vars = SandboxVars and SandboxVars.CJSWanderingHorde
@@ -86,93 +84,6 @@ local function fmtPoint(point)
         math.floor(point.y or 0),
         math.floor(point.z or 0)
     )
-end
-
-local function showZoneMessage(player, message)
-    if HaloTextHelper and HaloTextHelper.addGoodText then
-        HaloTextHelper.addGoodText(player, message)
-    else
-        player:Say(message)
-    end
-end
-
-local function setFirstZoneCorner(playerIndex, x, y)
-    pendingZoneCorners[playerIndex] = { x = x, y = y }
-    local player = getSpecificPlayer(playerIndex)
-    showZoneMessage(player, "First horde no-spawn corner set at " .. tostring(x) .. "," .. tostring(y))
-    debugLog("no-spawn zone first corner set: player=" .. tostring(playerIndex) .. ", point=" .. tostring(x) .. "," .. tostring(y))
-end
-
-local function cancelZone(playerIndex)
-    pendingZoneCorners[playerIndex] = nil
-    local player = getSpecificPlayer(playerIndex)
-    showZoneMessage(player, "Horde no-spawn zone selection cancelled")
-end
-
-local function finishZone(playerIndex, x, y)
-    local first = pendingZoneCorners[playerIndex]
-    if not first then return end
-
-    local index, zone = NoSpawnZones.add(first.x, first.y, x, y)
-    pendingZoneCorners[playerIndex] = nil
-
-    local player = getSpecificPlayer(playerIndex)
-    showZoneMessage(player, "Horde no-spawn zone #" .. tostring(index) .. " created")
-    debugLog("no-spawn zone created: index=" .. tostring(index) .. ", bounds=" .. NoSpawnZones.format(zone))
-end
-
-local function removeZone(playerIndex, index)
-    local zone = NoSpawnZones.get(index)
-    if not zone or not NoSpawnZones.remove(index) then return end
-
-    local player = getSpecificPlayer(playerIndex)
-    showZoneMessage(player, "Horde no-spawn zone removed")
-    debugLog("no-spawn zone removed: index=" .. tostring(index) .. ", bounds=" .. NoSpawnZones.format(zone))
-end
-local function clickedWorldPoint(playerIndex, context)
-    local player = getSpecificPlayer(playerIndex)
-    if not player then return nil end
-
-    local z = math.floor(player:getZ())
-    return {
-        x = math.floor(screenToIsoX(playerIndex, context.x, context.y, z)),
-        y = math.floor(screenToIsoY(playerIndex, context.x, context.y, z)),
-    }
-end
-
-local function onFillWorldObjectContextMenu(playerIndex, context, _, test)
-    if test then return ISWorldObjectContextMenu.setTest() end
-
-    local point = clickedWorldPoint(playerIndex, context)
-    if not point then return end
-
-    local parent = context:addOption("Wandering Horde No-Spawn Zones")
-    local menu = ISContextMenu:getNew(context)
-    context:addSubMenu(parent, menu)
-
-    local first = pendingZoneCorners[playerIndex]
-    if first then
-        menu:addOption(
-            "Finish Zone Here (first corner " .. tostring(first.x) .. "," .. tostring(first.y) .. ")",
-            playerIndex,
-            finishZone,
-            point.x,
-            point.y
-        )
-        menu:addOption("Cancel Zone Selection", playerIndex, cancelZone)
-    else
-        menu:addOption("Start Zone Here", playerIndex, setFirstZoneCorner, point.x, point.y)
-    end
-
-    local matches = NoSpawnZones.findContaining(point.x, point.y)
-    for _, match in ipairs(matches) do
-        menu:addOption(
-            "Remove Zone #" .. tostring(match.index) .. " (" .. NoSpawnZones.format(match.zone) .. ")",
-            playerIndex,
-            removeZone,
-            match.index
-        )
-    end
 end
 
 local function optionSummary()
@@ -1077,4 +988,3 @@ end
 
 Events.OnGameStart.Add(onGameStart)
 Events.EveryOneMinute.Add(onMinute)
-Events.OnFillWorldObjectContextMenu.Add(onFillWorldObjectContextMenu)
