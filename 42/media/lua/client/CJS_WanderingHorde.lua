@@ -1,9 +1,14 @@
 if isServer() then return end
 
+require "ISUI/ISContextMenu"
+require "ISUI/ISWorldObjectContextMenu"
+require "CJS_WanderingHorde_NoSpawnZones"
+
 CJSWanderingHorde = CJSWanderingHorde or {}
 
 local TWO_PI = math.pi * 2
 local STARTUP_SPAWN_GUARD_HOURS = 0.25
+local NoSpawnZones = CJSWanderingHorde.NoSpawnZones
 
 local defaults = {
     Enabled = true,
@@ -38,6 +43,7 @@ local startupLogged = false
 local startupSpawnBlockedUntilHour
 local startupCleanupPending = false
 local currentSessionToken
+local pendingZoneCorners = {}
 
 local function option(key)
     local vars = SandboxVars and SandboxVars.CJSWanderingHorde
@@ -80,6 +86,93 @@ local function fmtPoint(point)
         math.floor(point.y or 0),
         math.floor(point.z or 0)
     )
+end
+
+local function showZoneMessage(player, message)
+    if HaloTextHelper and HaloTextHelper.addGoodText then
+        HaloTextHelper.addGoodText(player, message)
+    else
+        player:Say(message)
+    end
+end
+
+local function setFirstZoneCorner(playerIndex, x, y)
+    pendingZoneCorners[playerIndex] = { x = x, y = y }
+    local player = getSpecificPlayer(playerIndex)
+    showZoneMessage(player, "First horde no-spawn corner set at " .. tostring(x) .. "," .. tostring(y))
+    debugLog("no-spawn zone first corner set: player=" .. tostring(playerIndex) .. ", point=" .. tostring(x) .. "," .. tostring(y))
+end
+
+local function cancelZone(playerIndex)
+    pendingZoneCorners[playerIndex] = nil
+    local player = getSpecificPlayer(playerIndex)
+    showZoneMessage(player, "Horde no-spawn zone selection cancelled")
+end
+
+local function finishZone(playerIndex, x, y)
+    local first = pendingZoneCorners[playerIndex]
+    if not first then return end
+
+    local index, zone = NoSpawnZones.add(first.x, first.y, x, y)
+    pendingZoneCorners[playerIndex] = nil
+
+    local player = getSpecificPlayer(playerIndex)
+    showZoneMessage(player, "Horde no-spawn zone #" .. tostring(index) .. " created")
+    debugLog("no-spawn zone created: index=" .. tostring(index) .. ", bounds=" .. NoSpawnZones.format(zone))
+end
+
+local function removeZone(playerIndex, index)
+    local zone = NoSpawnZones.get(index)
+    if not zone or not NoSpawnZones.remove(index) then return end
+
+    local player = getSpecificPlayer(playerIndex)
+    showZoneMessage(player, "Horde no-spawn zone removed")
+    debugLog("no-spawn zone removed: index=" .. tostring(index) .. ", bounds=" .. NoSpawnZones.format(zone))
+end
+local function clickedWorldPoint(playerIndex, context)
+    local player = getSpecificPlayer(playerIndex)
+    if not player then return nil end
+
+    local z = math.floor(player:getZ())
+    return {
+        x = math.floor(screenToIsoX(playerIndex, context.x, context.y, z)),
+        y = math.floor(screenToIsoY(playerIndex, context.x, context.y, z)),
+    }
+end
+
+local function onFillWorldObjectContextMenu(playerIndex, context, _, test)
+    if test then return ISWorldObjectContextMenu.setTest() end
+
+    local point = clickedWorldPoint(playerIndex, context)
+    if not point then return end
+
+    local parent = context:addOption("Wandering Horde No-Spawn Zones")
+    local menu = ISContextMenu:getNew(context)
+    context:addSubMenu(parent, menu)
+
+    local first = pendingZoneCorners[playerIndex]
+    if first then
+        menu:addOption(
+            "Finish Zone Here (first corner " .. tostring(first.x) .. "," .. tostring(first.y) .. ")",
+            playerIndex,
+            finishZone,
+            point.x,
+            point.y
+        )
+        menu:addOption("Cancel Zone Selection", playerIndex, cancelZone)
+    else
+        menu:addOption("Start Zone Here", playerIndex, setFirstZoneCorner, point.x, point.y)
+    end
+
+    local matches = NoSpawnZones.findContaining(point.x, point.y)
+    for _, match in ipairs(matches) do
+        menu:addOption(
+            "Remove Zone #" .. tostring(match.index) .. " (" .. NoSpawnZones.format(match.zone) .. ")",
+            playerIndex,
+            removeZone,
+            match.index
+        )
+    end
 end
 
 local function optionSummary()
@@ -377,35 +470,41 @@ local function cleanupOrphanedStartupHordeZombies(player)
     return true
 end
 
-local function isUsableSquare(square, requireHidden)
-    if not square then return false end
-    if not square:isOutside() then return false end
-    if not square:isSolidFloor() then return false end
-    if not square:isFree(false) then return false end
-    if square:isSolid() or square:isSolidTrans() then return false end
-    if requireHidden and square:IsOnScreen() then return false end
-    return true
+local function isUsableSquare(square, requireHidden, rejectNoSpawnZone)
+    if not square then return false, false end
+    if not square:isOutside() then return false, false end
+    if not square:isSolidFloor() then return false, false end
+    if not square:isFree(false) then return false, false end
+    if square:isSolid() or square:isSolidTrans() then return false, false end
+    if requireHidden and square:IsOnScreen() then return false, false end
+    if rejectNoSpawnZone and NoSpawnZones.contains(square:getX(), square:getY()) then return false, true end
+    return true, false
 end
 
-local function findSquareNear(x, y, z, radius, requireHidden)
+local function findSquareNear(x, y, z, radius, requireHidden, rejectNoSpawnZone)
     local cell = getCell()
     local baseX = math.floor(x)
     local baseY = math.floor(y)
     local baseZ = math.floor(z)
+    local noSpawnZoneRejections = 0
 
     for _ = 1, 24 do
         local testX = baseX + randInt(-radius, radius)
         local testY = baseY + randInt(-radius, radius)
         local square = cell:getGridSquare(testX, testY, baseZ)
-        if isUsableSquare(square, requireHidden) then return square end
-
-        if baseZ ~= 0 then
+        local usable, blockedByNoSpawnZone = isUsableSquare(square, requireHidden, rejectNoSpawnZone)
+        if usable then return square, noSpawnZoneRejections end
+        if blockedByNoSpawnZone then
+            noSpawnZoneRejections = noSpawnZoneRejections + 1
+        elseif baseZ ~= 0 then
             square = cell:getGridSquare(testX, testY, 0)
-            if isUsableSquare(square, requireHidden) then return square end
+            usable, blockedByNoSpawnZone = isUsableSquare(square, requireHidden, rejectNoSpawnZone)
+            if usable then return square, noSpawnZoneRejections end
+            if blockedByNoSpawnZone then noSpawnZoneRejections = noSpawnZoneRejections + 1 end
         end
     end
 
-    return nil
+    return nil, noSpawnZoneRejections
 end
 
 local function scheduleNextSpawn(now)
@@ -442,6 +541,7 @@ local function newRouteStats()
     return {
         attempts = 0,
         noSpawnSquare = 0,
+        noSpawnZone = 0,
         tooClose = 0,
         noTargetSquare = 0,
     }
@@ -453,6 +553,8 @@ local function formatRouteStats(stats)
         .. tostring(stats.attempts or 0)
         .. ", noSpawnSquare="
         .. tostring(stats.noSpawnSquare or 0)
+        .. ", noSpawnZone="
+        .. tostring(stats.noSpawnZone or 0)
         .. ", tooClose="
         .. tostring(stats.tooClose or 0)
         .. ", noTargetSquare="
@@ -476,7 +578,8 @@ local function chooseRoute(player)
         local destinationDistance = option("DestinationDistance")
         local spawnX = px + dirX * spawnDistance
         local spawnY = py + dirY * spawnDistance
-        local spawnSquare = findSquareNear(spawnX, spawnY, pz, 10, true)
+        local spawnSquare, noSpawnZoneRejections = findSquareNear(spawnX, spawnY, pz, 10, true, true)
+        stats.noSpawnZone = stats.noSpawnZone + noSpawnZoneRejections
 
         if not spawnSquare then
             stats.noSpawnSquare = stats.noSpawnSquare + 1
@@ -535,8 +638,18 @@ end
 
 local function spawnZombieForHorde(horde, route, index)
     local radius = option("FormationRadius")
-    local spawnSquare = findSquareNear(route.spawn.x, route.spawn.y, route.spawn.z, radius, true)
-    if not spawnSquare then return nil, "no formation square", false end
+    local spawnSquare, noSpawnZoneRejections = findSquareNear(
+        route.spawn.x,
+        route.spawn.y,
+        route.spawn.z,
+        radius,
+        true,
+        true
+    )
+    if not spawnSquare then
+        if noSpawnZoneRejections > 0 then return nil, "formation blocked by no-spawn zone", false end
+        return nil, "no formation square", false
+    end
 
     local x = spawnSquare:getX() + randFloat(0.1, 0.9)
     local y = spawnSquare:getY() + randFloat(0.1, 0.9)
@@ -964,3 +1077,4 @@ end
 
 Events.OnGameStart.Add(onGameStart)
 Events.EveryOneMinute.Add(onMinute)
+Events.OnFillWorldObjectContextMenu.Add(onFillWorldObjectContextMenu)
