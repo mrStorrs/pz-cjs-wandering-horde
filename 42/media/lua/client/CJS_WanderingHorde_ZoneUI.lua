@@ -34,7 +34,8 @@ local function sidebarTextureWidth()
 end
 
 local function isVisible(ui)
-    return ui and ui.getIsVisible and ui:getIsVisible()
+    if not ui or not ui.getIsVisible then return false end
+    return ui:getIsVisible() == true
 end
 
 local function mouseInside(x, y, width, height)
@@ -541,7 +542,8 @@ function ISEquippedItem:prerender(...)
         or self.cjsHordeZoneBtn:isMouseOver()
         or isVisible(self.tmTrapPopup)
     local panelOpen = ZoneUI.isOpen(self.chr:getPlayerNum())
-    local show = (relatedHover or panelOpen) and getCore():getGameMode() ~= "Tutorial"
+    local show = relatedHover or panelOpen
+    if getCore():getGameMode() == "Tutorial" then show = false end
     self.cjsHordeZoneBtn:setVisible(show)
 end
 

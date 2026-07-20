@@ -41,7 +41,10 @@ function ISButton:new(x, y, width, height, title, target, onclick)
     function button:instantiate() end
     function button:addToUIManager() self.added = true end
     function button:removeFromUIManager() self.removed = true end
-    function button:setVisible(value) self.visible = value end
+    function button:setVisible(value)
+        assert(type(value) == "boolean", "button visibility must be a boolean")
+        self.visible = value
+    end
     function button:getIsVisible() return self.visible end
     function button:isMouseOver() return self.mouseOver end
     function button:setImage(value) self.image = value end
@@ -166,6 +169,11 @@ assert(equipped.cjsHordeZoneBtn.y == 45)
 assert(equipped.cjsHordeZoneBtn:getIsVisible())
 
 equipped.tmTrapPopup = nil
+mouseX = 0
+mouseY = 0
+equipped:prerender()
+assert(not equipped.cjsHordeZoneBtn:getIsVisible())
+
 mouseX = 31
 mouseY = 46
 equipped:prerender()
